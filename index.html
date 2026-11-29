@@ -2193,10 +2193,33 @@
        ========================================================================= */
     .pm-speech-bar {
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       justify-content: center;
-      gap: 12px;
+      gap: 10px;
       margin: 12px 0 16px 0;
+    }
+
+    .pm-voice-select {
+      padding: 6px 12px;
+      border-radius: 20px;
+      border: 1.5px solid rgba(178, 136, 80, 0.7);
+      background: rgba(253, 251, 247, 0.95);
+      color: var(--primary);
+      font-family: 'Iansui', "芫荽", serif;
+      font-size: 13.5px;
+      font-weight: bold;
+      cursor: pointer;
+      max-width: 210px;
+      outline: none;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+      transition: border-color 0.2s ease, box-shadow 0.2s ease;
+    }
+
+    .pm-voice-select:hover,
+    .pm-voice-select:focus {
+      border-color: var(--primary);
+      box-shadow: 0 3px 10px rgba(31, 78, 121, 0.16);
     }
 
     .pm-speech-btn {
@@ -4645,39 +4668,189 @@
 
   
     // =========================================================================
-    // CLASSICAL POETRY SPEECH RECITATION ENGINE (Web Speech API)
+    // CLASSICAL POETRY SPEECH RECITATION ENGINE (Built-in Web Speech API v2)
     // =========================================================================
-    let speechSynth = window.speechSynthesis;
+    const speechSynth = ('speechSynthesis' in window) ? window.speechSynthesis : null;
+    const VOICE_PREF_KEY = 'changan_poem_voice_uri';
+    const RATE_PREF_KEY = 'changan_poem_speech_rate';
+
+    let availableZhVoices = [];
     let speechVoice = null;
     let isPoemSpeaking = false;
+    let speechSessionId = 0;
     let speechQueueTimers = [];
+    let speechKeepAliveTimer = null;
+    let activeUtterance = null;
     let cardSpeakingIdx = -1;
+
+    function scoreZhVoice(v) {
+      const lang = (v.lang || '').toLowerCase().replace('_', '-');
+      const name = (v.name || '').toLowerCase();
+      let score = 0;
+
+      if (lang === 'zh-tw') score += 100;
+      else if (lang.startsWith('zh-hant')) score += 90;
+      else if (lang === 'zh-hk') score += 50;
+      else if (lang.startsWith('zh')) score += 40;
+      else if (name.includes('taiwan') || name.includes('國語')) score += 85;
+      else if (name.includes('chinese') || name.includes('mandarin') || name.includes('中文')) score += 35;
+      else return -1;
+
+      if (name.includes('natural') || name.includes('neural') || name.includes('online')) score += 40;
+      if (name.includes('hsiaochen') || name.includes('yunjhe') || name.includes('hsiaoyu')) score += 35;
+      if (name.includes('google') && (lang === 'zh-tw' || name.includes('臺灣') || name.includes('台灣'))) score += 32;
+      if (name.includes('meijia') || name.includes('sinji')) score += 30;
+      if (name.includes('yating') || name.includes('hanhan') || name.includes('zhiwei')) score += 20;
+      if (v.localService) score += 5;
+
+      return score;
+    }
+
+    function formatVoiceLabel(v) {
+      const cleanName = (v.name || '系統語音')
+        .replace(/^Microsoft\s+/i, '')
+        .replace(/\s*-\s*Chinese\s*\([^)]*\)/i, '')
+        .replace(/\s*Online\s*\(Natural\)/i, ' (自然)')
+        .trim();
+      const lang = (v.lang || '').replace('_', '-');
+      const region = /tw/i.test(lang) ? '台灣' : (/hk/i.test(lang) ? '粵語' : (/cn/i.test(lang) ? '普通話' : lang));
+      return region ? `${cleanName} · ${region}` : cleanName;
+    }
+
+    function getSelectedSpeechRate() {
+      const rateSel = document.getElementById('pm-rate-select');
+      const val = rateSel ? parseFloat(rateSel.value) : 0.84;
+      return (Number.isFinite(val) && val >= 0.5 && val <= 1.5) ? val : 0.84;
+    }
+
+    function populateVoiceSelector() {
+      const sel = document.getElementById('pm-voice-select');
+      if (!sel) return;
+
+      const savedUri = (() => {
+        try { return localStorage.getItem(VOICE_PREF_KEY) || ''; } catch (_) { return ''; }
+      })();
+
+      sel.innerHTML = '';
+      if (availableZhVoices.length === 0) {
+        const opt = document.createElement('option');
+        opt.value = '';
+        opt.textContent = '系統預設中文語音';
+        sel.appendChild(opt);
+        return;
+      }
+
+      availableZhVoices.forEach(v => {
+        const opt = document.createElement('option');
+        opt.value = v.voiceURI;
+        opt.textContent = formatVoiceLabel(v);
+        sel.appendChild(opt);
+      });
+
+      const matched = availableZhVoices.find(v => v.voiceURI === savedUri) || availableZhVoices[0];
+      if (matched) {
+        speechVoice = matched;
+        sel.value = matched.voiceURI;
+      }
+    }
 
     function initSpeechVoices() {
       if (!speechSynth) return;
-      const voices = speechSynth.getVoices();
-      speechVoice = voices.find(v => (v.lang === 'zh-TW' || v.lang === 'zh_TW') && (v.name.includes('Natural') || v.name.includes('Google') || v.name.includes('HsiaoChen') || v.name.includes('YunJhe')))
-        || voices.find(v => v.lang === 'zh-TW' || v.lang === 'zh_TW')
-        || voices.find(v => v.lang.startsWith('zh'))
-        || voices.find(v => v.name.toLowerCase().includes('chinese') || v.name.toLowerCase().includes('taiwan'))
+      const allVoices = speechSynth.getVoices() || [];
+      const ranked = allVoices
+        .map(v => ({ voice: v, score: scoreZhVoice(v) }))
+        .filter(item => item.score >= 0)
+        .sort((a, b) => b.score - a.score);
+
+      availableZhVoices = ranked.map(item => item.voice);
+
+      const savedUri = (() => {
+        try { return localStorage.getItem(VOICE_PREF_KEY) || ''; } catch (_) { return ''; }
+      })();
+
+      speechVoice = availableZhVoices.find(v => v.voiceURI === savedUri)
+        || availableZhVoices[0]
         || null;
+
+      populateVoiceSelector();
+    }
+
+    function setupSpeechControlListeners() {
+      const voiceSel = document.getElementById('pm-voice-select');
+      const rateSel = document.getElementById('pm-rate-select');
+
+      if (rateSel) {
+        try {
+          const savedRate = localStorage.getItem(RATE_PREF_KEY);
+          if (savedRate && [...rateSel.options].some(o => o.value === savedRate)) {
+            rateSel.value = savedRate;
+          }
+        } catch (_) {}
+        rateSel.addEventListener('change', () => {
+          try { localStorage.setItem(RATE_PREF_KEY, rateSel.value); } catch (_) {}
+          if (isPoemSpeaking && cardSpeakingIdx === -1) {
+            const p = ALL_POEMS[currentModalPoemIdx];
+            if (p) startPoemSpeech(p);
+          }
+        });
+      }
+
+      if (voiceSel) {
+        voiceSel.addEventListener('change', () => {
+          const chosen = availableZhVoices.find(v => v.voiceURI === voiceSel.value);
+          if (chosen) {
+            speechVoice = chosen;
+            try { localStorage.setItem(VOICE_PREF_KEY, chosen.voiceURI); } catch (_) {}
+          }
+          if (isPoemSpeaking && cardSpeakingIdx === -1) {
+            const p = ALL_POEMS[currentModalPoemIdx];
+            if (p) startPoemSpeech(p);
+          }
+        });
+      }
     }
 
     if (speechSynth) {
-      if (speechSynth.onvoiceschanged !== undefined) {
-        speechSynth.onvoiceschanged = initSpeechVoices;
+      if ('onvoiceschanged' in speechSynth) {
+        speechSynth.addEventListener('voiceschanged', initSpeechVoices);
       }
-      initSpeechVoices();
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', () => {
+          setupSpeechControlListeners();
+          initSpeechVoices();
+        });
+      } else {
+        setupSpeechControlListeners();
+        initSpeechVoices();
+      }
+    }
+
+    function clearSpeechTimers() {
+      speechQueueTimers.forEach(t => clearTimeout(t));
+      speechQueueTimers = [];
+      if (speechKeepAliveTimer) {
+        clearInterval(speechKeepAliveTimer);
+        speechKeepAliveTimer = null;
+      }
+    }
+
+    function waitSpeechMs(ms, sessionId) {
+      return new Promise((resolve) => {
+        const t = setTimeout(() => resolve(sessionId === speechSessionId && isPoemSpeaking), ms);
+        speechQueueTimers.push(t);
+      });
     }
 
     function stopPoemSpeech() {
-      if (speechSynth) {
-        speechSynth.cancel();
-      }
-      speechQueueTimers.forEach(t => clearTimeout(t));
-      speechQueueTimers = [];
+      speechSessionId++;
       isPoemSpeaking = false;
       cardSpeakingIdx = -1;
+      activeUtterance = null;
+      clearSpeechTimers();
+
+      if (speechSynth) {
+        try { speechSynth.cancel(); } catch (_) {}
+      }
 
       // Reset modal UI
       const btn = document.getElementById('pm-speech-btn');
@@ -4693,34 +4866,109 @@
       document.querySelectorAll('.pm-line-item').forEach(el => el.classList.remove('reading-active'));
 
       // Reset card listen buttons
-      document.querySelectorAll('.card-listen-btn').forEach(btn => {
-        btn.classList.remove('speaking');
-        btn.innerHTML = '🔊 吟誦';
+      document.querySelectorAll('.card-listen-btn').forEach(b => {
+        b.classList.remove('speaking');
+        b.innerHTML = '🔊 吟誦';
       });
     }
 
-    function speakUtterance(text, rate = 0.84, pitch = 1.0) {
+    function sanitizeSpeechText(raw) {
+      return String(raw || '')
+        .replace(/[（(][^）)]*[）)]/g, '')
+        .replace(/[「」『』《》〈〉【】]/g, '')
+        .trim();
+    }
+
+    function speakUtterance(text, rate = 0.84, pitch = 1.0, sessionId = speechSessionId) {
       return new Promise((resolve) => {
-        if (!speechSynth) { resolve(); return; }
-        const utter = new SpeechSynthesisUtterance(text);
-        if (speechVoice) utter.voice = speechVoice;
-        utter.lang = speechVoice ? speechVoice.lang : 'zh-TW';
-        utter.rate = rate;
-        utter.pitch = pitch;
-        utter.onend = () => resolve();
-        utter.onerror = () => resolve();
-        speechSynth.speak(utter);
+        const cleaned = sanitizeSpeechText(text);
+        if (!speechSynth || !cleaned || sessionId !== speechSessionId || !isPoemSpeaking) {
+          resolve();
+          return;
+        }
+
+        let settled = false;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(fallbackTimer);
+          if (activeUtterance === utter) activeUtterance = null;
+          resolve();
+        };
+
+        const utter = new SpeechSynthesisUtterance(cleaned);
+        if (speechVoice) {
+          utter.voice = speechVoice;
+          utter.lang = speechVoice.lang || 'zh-TW';
+        } else {
+          utter.lang = 'zh-TW';
+        }
+        utter.rate = Math.max(0.5, Math.min(1.5, rate));
+        utter.pitch = Math.max(0.7, Math.min(1.3, pitch));
+        utter.volume = 1.0;
+
+        utter.onend = finish;
+        utter.onerror = finish;
+
+        // Safety timeout so a stalled browser TTS engine never locks the UI
+        const estimatedMs = Math.max(4000, Math.ceil((cleaned.length / Math.max(0.5, utter.rate)) * 900) + 3500);
+        const fallbackTimer = setTimeout(finish, estimatedMs);
+        speechQueueTimers.push(fallbackTimer);
+
+        activeUtterance = utter;
+        try {
+          if (speechSynth.paused) speechSynth.resume();
+          speechSynth.speak(utter);
+        } catch (_) {
+          finish();
+        }
       });
+    }
+
+    async function prepareSpeechSession() {
+      if (!speechSynth) {
+        alert('您的瀏覽器暫不支援系統內建語音合成功能');
+        return null;
+      }
+
+      const wasSpeaking = speechSynth.speaking || speechSynth.pending || isPoemSpeaking;
+      stopPoemSpeech();
+
+      // Refresh voices lazily (Chrome/Safari often populate voices on first interaction)
+      if (!speechVoice || availableZhVoices.length === 0) {
+        initSpeechVoices();
+      }
+
+      const mySession = ++speechSessionId;
+      isPoemSpeaking = true;
+
+      // Brief settle delay after cancel() to avoid Chrome/Safari dropping the first utterance
+      if (wasSpeaking) {
+        const ok = await waitSpeechMs(80, mySession);
+        if (!ok) return null;
+      }
+
+      // Chrome 15-second pause workaround for longer poems
+      speechKeepAliveTimer = setInterval(() => {
+        if (!isPoemSpeaking || mySession !== speechSessionId) {
+          clearInterval(speechKeepAliveTimer);
+          speechKeepAliveTimer = null;
+          return;
+        }
+        try {
+          if (speechSynth.speaking && !speechSynth.paused) {
+            speechSynth.resume();
+          }
+        } catch (_) {}
+      }, 8000);
+
+      return mySession;
     }
 
     async function startPoemSpeech(poem) {
-      stopPoemSpeech();
-      if (!speechSynth) {
-        alert("您的瀏覽器暫不支援語音合成功能");
-        return;
-      }
+      const mySession = await prepareSpeechSession();
+      if (!mySession) return;
 
-      isPoemSpeaking = true;
       const btn = document.getElementById('pm-speech-btn');
       const waves = document.getElementById('pm-speech-waves');
       const text = document.getElementById('pm-speech-text');
@@ -4730,41 +4978,45 @@
       if (text) text.innerText = '停止吟誦';
       if (icon) icon.innerText = '⏹';
 
-      // 1. Read Title and Author with steady introductory cadence
-      const introText = poem.title + '。' + poem.dynasty + '，' + poem.author + '。';
-      await speakUtterance(introText, 0.86, 1.05);
+      const baseRate = getSelectedSpeechRate();
 
-      if (!isPoemSpeaking) return;
-      await new Promise(r => {
-        const t = setTimeout(r, 450);
-        speechQueueTimers.push(t);
-      });
+      // 1. Title & Author intro
+      const dynastyPart = poem.dynasty ? (poem.dynasty + '，') : '';
+      const introText = `${poem.title}。${dynastyPart}${poem.author}。`;
+      await speakUtterance(introText, baseRate * 1.02, 1.03, mySession);
 
-      // 2. Read each line sequentially with cadence pause & highlight
+      if (!(await waitSpeechMs(520, mySession))) return;
+
+      // 2. Recite each verse sequentially with active highlight & natural cadence
       const lineEls = document.querySelectorAll('.pm-line-item');
+      const totalLines = poem.content.length;
 
-      for (let i = 0; i < poem.content.length; i++) {
-        if (!isPoemSpeaking) break;
+      for (let i = 0; i < totalLines; i++) {
+        if (!isPoemSpeaking || mySession !== speechSessionId) return;
 
         lineEls.forEach((el, idx) => {
-          if (idx === i) el.classList.add('reading-active');
-          else el.classList.remove('reading-active');
+          if (idx === i) {
+            el.classList.add('reading-active');
+          } else {
+            el.classList.remove('reading-active');
+          }
         });
 
-        const line = poem.content[i];
-        await speakUtterance(line, 0.82, 1.0);
+        const isLastLine = (i === totalLines - 1);
+        const lineRate = isLastLine ? baseRate * 0.94 : baseRate;
+        const linePitch = isLastLine ? 0.97 : 1.0;
 
-        if (!isPoemSpeaking) break;
+        await speakUtterance(poem.content[i], lineRate, linePitch, mySession);
+        if (!isPoemSpeaking || mySession !== speechSessionId) return;
 
-        // Classical pause between lines (480ms)
-        await new Promise(r => {
-          const t = setTimeout(r, 480);
-          speechQueueTimers.push(t);
-        });
+        if (!isLastLine) {
+          if (!(await waitSpeechMs(460, mySession))) return;
+        }
       }
 
-      // Finish cleanly
-      stopPoemSpeech();
+      if (mySession === speechSessionId) {
+        stopPoemSpeech();
+      }
     }
 
     function togglePoemSpeech() {
@@ -4784,28 +5036,33 @@
       const p = ALL_POEMS[globalIdx];
       if (!p) return;
 
-      stopPoemSpeech();
-      cardSpeakingIdx = globalIdx;
-      isPoemSpeaking = true;
+      const mySession = await prepareSpeechSession();
+      if (!mySession) return;
 
+      cardSpeakingIdx = globalIdx;
       const cardBtn = document.getElementById('card-spk-' + globalIdx);
       if (cardBtn) {
         cardBtn.classList.add('speaking');
         cardBtn.innerHTML = '⏹ 停止';
       }
 
-      await speakUtterance(p.title + '。' + p.author + '。', 0.86);
+      const baseRate = getSelectedSpeechRate();
+      await speakUtterance(`${p.title}。${p.author}。`, baseRate * 1.02, 1.03, mySession);
+      if (!(await waitSpeechMs(480, mySession))) return;
+
       for (let i = 0; i < p.content.length; i++) {
-        if (!isPoemSpeaking) break;
-        await speakUtterance(p.content[i], 0.82);
-        if (!isPoemSpeaking) break;
-        await new Promise(r => {
-          const t = setTimeout(r, 450);
-          speechQueueTimers.push(t);
-        });
+        if (!isPoemSpeaking || mySession !== speechSessionId) return;
+        const isLastLine = (i === p.content.length - 1);
+        await speakUtterance(p.content[i], isLastLine ? baseRate * 0.94 : baseRate, isLastLine ? 0.97 : 1.0, mySession);
+        if (!isPoemSpeaking || mySession !== speechSessionId) return;
+        if (!isLastLine) {
+          if (!(await waitSpeechMs(440, mySession))) return;
+        }
       }
 
-      stopPoemSpeech();
+      if (mySession === speechSessionId) {
+        stopPoemSpeech();
+      }
     }
 
   </script>
@@ -4830,13 +5087,21 @@
           <div class="pm-hero-title" id="pm-title">〈送柳淳〉</div>
           <div class="pm-hero-meta" id="pm-author">【唐代】孟郊</div>
           <div class="pm-speech-bar">
-            <button class="pm-speech-btn" id="pm-speech-btn" onclick="togglePoemSpeech()" title="點擊聆聽古典韻律朗讀">
+            <button class="pm-speech-btn" id="pm-speech-btn" onclick="togglePoemSpeech()" title="點擊聆聽系統內建語音朗誦">
               <span id="pm-speech-icon">🔊</span>
               <span id="pm-speech-text">經典吟誦朗讀</span>
             </button>
             <div class="pm-speech-waves" id="pm-speech-waves" style="display:none;">
               <span></span><span></span><span></span><span></span>
             </div>
+            <select class="pm-voice-select" id="pm-voice-select" title="選擇系統內建語音" aria-label="選擇系統內建語音">
+              <option value="">內建預設國語</option>
+            </select>
+            <select class="pm-voice-select" id="pm-rate-select" title="調整朗誦語速" aria-label="調整朗誦語速" style="max-width:130px;">
+              <option value="0.72">慢速吟誦</option>
+              <option value="0.84" selected>優雅古典</option>
+              <option value="0.96">流暢標準</option>
+            </select>
           </div>
           <div class="pm-hero-lines" id="pm-lines">
             <!-- Poem lines inserted dynamically -->
