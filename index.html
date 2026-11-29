@@ -2908,8 +2908,25 @@
     // =========================================================================
     const container = document.getElementById('canvas3d');
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0xdce7ec);
-    scene.fog = new THREE.FogExp2(0xdce7ec, 0.0035);
+
+    // Clear Tang-sky gradient background for crisp contrast against the garden
+    (function applySkyGradient() {
+      const skyCanvas = document.createElement('canvas');
+      skyCanvas.width = 2;
+      skyCanvas.height = 512;
+      const sctx = skyCanvas.getContext('2d');
+      const grad = sctx.createLinearGradient(0, 0, 0, 512);
+      grad.addColorStop(0.0, '#4f93ce');
+      grad.addColorStop(0.45, '#7cb7e6');
+      grad.addColorStop(0.85, '#b6dcf5');
+      grad.addColorStop(1.0, '#d6ecfa');
+      sctx.fillStyle = grad;
+      sctx.fillRect(0, 0, 2, 512);
+      const skyTex = new THREE.CanvasTexture(skyCanvas);
+      skyTex.encoding = THREE.sRGBEncoding;
+      scene.background = skyTex;
+    })();
+    scene.fog = new THREE.FogExp2(0xb6dcf5, 0.0011);
 
     const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 1, 1000);
     camera.position.set(OVERVIEW_CAM.pos.x, OVERVIEW_CAM.pos.y, OVERVIEW_CAM.pos.z);
@@ -2953,7 +2970,9 @@
     scene.add(sunLight);
 
     // Materials Palette
-    const matGrass = new THREE.MeshLambertMaterial({ color: 0x4f7942 });
+    const matGrass = new THREE.MeshLambertMaterial({ color: 0x4b9445 });
+    const matIslandSide = new THREE.MeshLambertMaterial({ color: 0x8b6f4e });
+    const matIslandRim = new THREE.MeshLambertMaterial({ color: 0xd4c2a3 });
     const matStone = new THREE.MeshLambertMaterial({ color: 0x95a5a6 });
     const matWoodDark = new THREE.MeshLambertMaterial({ color: 0x5d4037 });
     const matPillarRed = new THREE.MeshLambertMaterial({ color: 0xa93226 });
@@ -2963,19 +2982,27 @@
     const matRoofTileGrey = new THREE.MeshLambertMaterial({ color: 0x34495e });
     const matGold = new THREE.MeshStandardMaterial({ color: 0xf1c40f, metalness: 0.6, roughness: 0.3 });
     const matWater = new THREE.MeshStandardMaterial({
-      color: 0x3498db,
-      roughness: 0.1,
-      metalness: 0.2,
+      color: 0x2980b9,
+      roughness: 0.12,
+      metalness: 0.18,
       transparent: true,
-      opacity: 0.82
+      opacity: 0.88
     });
 
-    // Ground Island / Terrain
-    const groundGeo = new THREE.CylinderGeometry(155, 165, 8, 48);
-    const ground = new THREE.Mesh(groundGeo, matGrass);
-    ground.position.y = -4;
+    // Ground Island / Terrain (distinct green lawn top + warm earthen cliff sides)
+    const groundGeo = new THREE.CylinderGeometry(155, 165, 10, 64);
+    const ground = new THREE.Mesh(groundGeo, [matIslandSide, matGrass, matIslandSide]);
+    ground.position.y = -5;
     ground.receiveShadow = true;
     scene.add(ground);
+
+    // Crisp warm stone border ring along the garden perimeter
+    const gardenBorderGeo = new THREE.RingGeometry(151.5, 155.5, 64);
+    const gardenBorder = new THREE.Mesh(gardenBorderGeo, matIslandRim);
+    gardenBorder.rotation.x = -Math.PI / 2;
+    gardenBorder.position.y = 0.08;
+    gardenBorder.receiveShadow = true;
+    scene.add(gardenBorder);
 
     // Lake Water Disc
     const lakeGeo = new THREE.CircleGeometry(55, 36);
