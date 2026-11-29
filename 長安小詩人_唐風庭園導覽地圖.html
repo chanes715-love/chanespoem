@@ -1137,19 +1137,22 @@
       letter-spacing: 0.8px;
     }
 
-    /* Visitor Counter Card (under main-title-card) */
-    .visit-counter-card {
-      position: absolute;
-      top: 64px;
-      left: 16px;
-      z-index: 20;
-      display: inline-flex;
+    .top-left-group {
+      display: flex;
       align-items: center;
       gap: 10px;
-      padding: 6px 16px 6px 10px;
+      flex-wrap: wrap;
+    }
+
+    /* Visitor Counter Card (beside main-title-card) */
+    .visit-counter-card {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 16px;
       background: rgba(253, 251, 247, 0.92);
       border: 1.5px solid rgba(178, 136, 80, 0.72);
-      border-radius: 12px;
+      border-radius: 14px;
       box-shadow: 0 5px 16px rgba(0, 0, 0, 0.16);
       backdrop-filter: blur(12px);
       -webkit-backdrop-filter: blur(12px);
@@ -1163,22 +1166,8 @@
       box-shadow: 0 7px 20px rgba(0, 0, 0, 0.22);
     }
 
-    .visit-counter-icon {
-      width: 26px;
-      height: 26px;
-      border-radius: 50%;
-      background: linear-gradient(135deg, #1F4E79, #0d1b2a);
-      color: #f1c40f;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 13px;
-      flex-shrink: 0;
-      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.18);
-    }
-
     .visit-counter-label {
-      font-size: 13px;
+      font-size: 13.5px;
       color: var(--secondary);
       font-weight: bold;
       letter-spacing: 1px;
@@ -1190,14 +1179,14 @@
       color: var(--primary);
       font-variant-numeric: tabular-nums;
       letter-spacing: 0.5px;
-      min-width: 24px;
+      min-width: 20px;
       text-align: right;
     }
 
     .visit-counter-unit {
-      font-size: 12px;
+      font-size: 12.5px;
       color: var(--secondary);
-      margin-left: -4px;
+      margin-left: -2px;
     }
 
     .top-actions {
@@ -1423,7 +1412,7 @@
     /* Side Station Drawer */
     .station-drawer {
       position: absolute;
-      top: 112px;
+      top: 62px;
       left: 16px;
       bottom: 0px;
       width: min(94vw, 580px);
@@ -1905,10 +1894,10 @@
 
     @media (max-width: 768px) {
       .top-bar { flex-direction: column; align-items: flex-start; gap: 8px; }
-      .visit-counter-card { top: 112px; left: 16px; padding: 5px 12px 5px 8px; gap: 8px; }
+      .visit-counter-card { padding: 5px 12px; gap: 6px; }
       .visit-counter-label { font-size: 12px; }
       .visit-counter-value { font-size: 15px; }
-      .station-drawer { top: 156px; width: calc(100% - 40px); }
+      .station-drawer { top: 112px; width: calc(100% - 40px); }
       .timeline-container { padding: 10px 14px; }
       .node-circle { width: 28px; height: 28px; font-size: 12px; }
       .node-label { font-size: 11px; }
@@ -2438,11 +2427,20 @@
   <div class="ui-layer">
     <!-- Top Bar -->
     <div class="top-bar">
-      <div class="main-title-card">
-        <div class="title-logo-wrap">詩</div>
-        <div class="title-text">
-          <h1>長安小詩人・唐風庭園導覽</h1>
-          <p>國小古典詩詞 3D 沉浸式互動學習地圖</p>
+      <div class="top-left-group">
+        <div class="main-title-card">
+          <div class="title-logo-wrap">詩</div>
+          <div class="title-text">
+            <h1>長安小詩人・唐風庭園導覽</h1>
+            <p>國小古典詩詞 3D 沉浸式互動學習地圖</p>
+          </div>
+        </div>
+
+        <!-- Visitor Counter -->
+        <div class="visit-counter-card" id="visit-counter-card" title="長安小詩人・累計瀏覽人次">
+          <span class="visit-counter-label">累計瀏覽</span>
+          <span class="visit-counter-value" id="visit-count-num">—</span>
+          <span class="visit-counter-unit">人次</span>
         </div>
       </div>
 
@@ -2457,14 +2455,6 @@
           <span>📜</span> 全書詩藏 (123首)
         </button>
       </div>
-    </div>
-
-    <!-- Visitor Counter -->
-    <div class="visit-counter-card" id="visit-counter-card" title="長安小詩人・累計瀏覽人次">
-      <div class="visit-counter-icon" aria-hidden="true">👁️</div>
-      <span class="visit-counter-label">累計瀏覽人次</span>
-      <span class="visit-counter-value" id="visit-count-num">—</span>
-      <span class="visit-counter-unit">人次</span>
     </div>
 
     <!-- Minimap Radar -->
@@ -4478,10 +4468,9 @@
     // Initialize
     animate();
 
-    // Start with overview or station 1
-    setTimeout(() => {
-      navigateToStation(0);
-    }, 600);
+    // Start in full garden overview (do not auto-open station drawer on entry)
+    currentStationIdx = -1;
+    document.getElementById('tour-status-text').innerText = '全園俯瞰：請選擇任一站點地標探索';
   
     // =========================================================================
     // POEM DETAIL MODAL DATA & CONTROLLERS (123首完整注釋與作者生平)
